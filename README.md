@@ -20,6 +20,8 @@ The key stays in the server process; the browser never sees it. `.env` is git-ig
 
     python3 -m unittest
 
+The train-heading tests run `static/app.js` in Node and are skipped if Node is not installed.
+
 ## Before making it a public website
 
 - Put it behind a production web server (`http.server` is for local use) with HTTPS.
