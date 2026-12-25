@@ -1,9 +1,10 @@
 const POLL_MS = 10000;
 const TRAIN_LENGTH = 110, TRAIN_WIDTH = 26; // metres
 const $ = id => document.getElementById(id);
+const START_PITCH = 55;
 const map = new maplibregl.Map({
   container: 'map', style: 'https://tiles.openfreemap.org/styles/positron',
-  center: [-77.03, 38.897], zoom: 13.6, pitch: 55, bearing: -15, maxPitch: 70,
+  center: [-77.03, 38.897], zoom: 13.6, pitch: START_PITCH, bearing: -15, maxPitch: 70,
 });
 const trains = new Map();
 let net, paths = {}, followed = null;
@@ -132,6 +133,7 @@ function showCard() {
 
 function stopFollowing() { followed = null; showCard(); }
 $('stop').onclick = stopFollowing;
+$('reset').onclick = () => map.easeTo({ bearing: 0, pitch: START_PITCH });
 
 async function getJSON(url) {
   const r = await fetch(url), body = await r.json();
