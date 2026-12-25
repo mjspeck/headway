@@ -1,4 +1,5 @@
 const POLL_MS = 10000;
+const TRAIN_LENGTH = 110, TRAIN_WIDTH = 26; // metres
 const $ = id => document.getElementById(id);
 const map = new maplibregl.Map({
   container: 'map', style: 'https://tiles.openfreemap.org/styles/positron',
@@ -33,20 +34,41 @@ function snap(path, point) {
   return best;
 }
 
-function along(path, d) {
+function pointAt(path, d) {
   let i = 1;
   while (i < path.pts.length - 1 && path.at[i] < d) i++;
   const a = path.pts[i - 1], b = path.pts[i];
   const t = Math.max(0, Math.min(1, (d - path.at[i - 1]) / (path.at[i] - path.at[i - 1] || 1)));
-  return { p: [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t],
-           angle: Math.atan2(b[1] - a[1], b[0] - a[0]) };
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+}
+
+// WMATA's shapes have sideways kinks a few metres long at some stations, so the
+// heading spans the train's length instead of using the one segment under it.
+function along(path, d) {
+  const a = pointAt(path, d - TRAIN_LENGTH / 2), b = pointAt(path, d + TRAIN_LENGTH / 2);
+  return { p: pointAt(path, d), angle: Math.atan2(b[1] - a[1], b[0] - a[0]) };
+}
+
+function nearest(ids, point) {
+  let best = null;
+  for (const id of ids) {
+    const s = snap(paths[id], point);
+    if (!best || s.off < best.off) best = { id, ...s };
+  }
+  return best;
+}
+
+// Heading for a train drawn at its raw position: that of the closest track on any line.
+function trackHeading(point) {
+  const track = nearest(Object.keys(paths), point);
+  return along(paths[track.id], track.d).angle;
 }
 
 function place(train, now) {
   const f = Math.min(1, (now - train.start) / POLL_MS);
   if (!train.path) {
     const [a, b] = [xy(train.fromLL), xy(train.toLL)];
-    return { p: [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f], angle: 0 };
+    return { p: [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f], angle: train.heading };
   }
   return along(train.path, train.from + (train.to - train.from) * f);
 }
@@ -58,17 +80,17 @@ function update(list) {
     const line = net.lines.find(l => l.id === t.route);
     const point = [t.lon, t.lat];
     const ids = t.shape && paths[t.shape] ? [t.shape] : (line ? line.shapes : []);
-    let key = null, hit = null;
-    for (const id of ids) {
-      const s = snap(paths[id], point);
-      if (!hit || s.off < hit.off) { key = id; hit = s; }
-    }
+    let hit = nearest(ids, point);
     if (hit && hit.off > 300) hit = null; // too far from track: show the raw position
+    const key = hit ? hit.id : null;
     const old = trains.get(t.id);
     const same = old && hit && old.key === key;
+    // Searching every track is slow, so a parked train keeps its heading.
+    const parked = old && old.heading != null && old.toLL[0] === t.lon && old.toLL[1] === t.lat;
     trains.set(t.id, {
       info: t, color: line ? line.color : '#666', key, start: now,
       path: hit ? paths[key] : null,
+      heading: hit ? null : parked ? old.heading : trackHeading(point),
       to: hit ? hit.d : 0,
       from: same ? old.from + (old.to - old.from) * Math.min(1, (now - old.start) / POLL_MS) : (hit ? hit.d : 0),
       fromLL: old ? old.toLL : point, toLL: point,
@@ -91,7 +113,7 @@ function frame() {
   const scale = Math.max(1, 2 ** (14.5 - map.getZoom())); // stay visible zoomed out
   const features = [...trains.values()].map(t => ({
     type: 'Feature', properties: { id: t.info.id, color: t.color },
-    geometry: { type: 'Polygon', coordinates: [carShape(place(t, now), 110 * scale, 26 * scale)] },
+    geometry: { type: 'Polygon', coordinates: [carShape(place(t, now), TRAIN_LENGTH * scale, TRAIN_WIDTH * scale)] },
   }));
   map.getSource('trains').setData({ type: 'FeatureCollection', features });
   if (followed && !map.isEasing()) map.setCenter(ll(place(trains.get(followed), now).p));
