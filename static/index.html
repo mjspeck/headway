@@ -9,14 +9,39 @@
   html,body,#map{margin:0;height:100%}
   body{font:14px/1.45 system-ui,sans-serif}
   .panel{position:absolute;left:12px;background:#101820ee;color:#fff;border-radius:10px;padding:10px 14px;max-width:300px}
-  #head{top:12px}
+  #head{top:12px;z-index:1}
   #card{bottom:28px;display:none}
+  #hints{top:12px;left:auto;right:12px}
+  #hints summary{cursor:pointer;font-weight:bold}
+  #hints dl{display:grid;grid-template-columns:auto auto;gap:2px 12px;margin:6px 0 0}
+  #hints dd{margin:0}
+  #hints p{margin:6px 0 0}
+  #hints .touch{display:none}
+  @media (hover:none){#hints .touch{display:grid}#hints .mouse{display:none}}
+  @media (max-width:640px){#hints{top:112px;left:12px;right:auto}}
   button{margin-top:8px;cursor:pointer}
 </style>
 </head>
 <body>
 <div id="map"></div>
-<div class="panel" id="head"><b>Headway</b><div id="status">Loading…</div></div>
+<div class="panel" id="head"><b>Headway</b><div id="status">Loading…</div><button id="reset" title="Point north up and restore the starting tilt">Reset angle</button></div>
+<details class="panel" id="hints" open>
+  <summary>Hints</summary>
+  <dl class="mouse">
+    <dt>Drag</dt><dd>Move the map</dd>
+    <dt>Scroll</dt><dd>Zoom</dd>
+    <dt>Right-drag or Ctrl-drag</dt><dd>Turn and tilt the view</dd>
+    <dt>Click a train</dt><dd>Follow it</dd>
+  </dl>
+  <dl class="touch">
+    <dt>Drag</dt><dd>Move the map</dd>
+    <dt>Pinch</dt><dd>Zoom</dd>
+    <dt>Twist two fingers</dt><dd>Turn the view</dd>
+    <dt>Drag two fingers up or down</dt><dd>Tilt the view</dd>
+    <dt>Tap a train</dt><dd>Follow it</dd>
+  </dl>
+  <p>The view is locked while you follow a train. Stop following to move it.</p>
+</details>
 <div class="panel" id="card"><div id="info"></div><button id="stop">Stop following</button></div>
 <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script src="app.js"></script>
