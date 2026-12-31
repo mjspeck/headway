@@ -10,12 +10,12 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-24.04 # newer images have no Python 3.8
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         # The oldest version the README supports, and the newest.
-        python: ["3.8", "3.x"]
+        python: ["3.11", "3.x"]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
