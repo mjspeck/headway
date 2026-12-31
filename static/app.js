@@ -147,7 +147,7 @@ async function poll() {
     update(data.trains);
     const age = Math.round(Date.now() / 1000 - data.time);
     $('status').textContent = net.demo ? 'Demo: simulated trains, not real service'
-      : `${trains.size} trains · data ${age}s old`;
+      : `${age > 60 ? 'Delayed · ' : ''}${trains.size} trains · data ${age}s old`;
   } catch (e) { $('status').textContent = 'Feed error: ' + e.message; }
   setTimeout(poll, POLL_MS);
 }
