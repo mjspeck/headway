@@ -96,10 +96,9 @@ def parse_vehicles(data):
 
 # --- Static schedule ---
 def table(zf, name):
-    if name not in zf.namelist():
-        return []
-    with zf.open(name) as f:
-        return list(csv.DictReader(io.TextIOWrapper(f, "utf-8-sig")))
+    if name in zf.namelist():
+        with zf.open(name) as f:
+            yield from csv.DictReader(io.TextIOWrapper(f, "utf-8-sig"))
 
 
 def parse_static(data):
@@ -112,7 +111,12 @@ def parse_static(data):
     for p in table(zf, "shapes.txt"):
         points.setdefault(p["shape_id"], []).append(
             (int(p["shape_pt_sequence"]), float(p["shape_pt_lon"]), float(p["shape_pt_lat"])))
-    shapes = {k: [[x, y] for _, x, y in sorted(v)] for k, v in points.items()}
+    shapes, same_as, first = {}, {}, {}
+    for k, v in points.items():  # WMATA repeats each track under many ids: keep one copy
+        track = tuple((x, y) for _, x, y in sorted(v))
+        same_as[k] = first.setdefault(track, k)
+        if same_as[k] == k:
+            shapes[k] = [list(p) for p in track]
 
     sequences = {}
     for st in table(zf, "stop_times.txt"):
@@ -129,7 +133,7 @@ def parse_static(data):
         if rid not in routes:
             continue
         seq = [s for _, s in sorted(sequences.get(trip_id, [])) if s in stops]
-        sid = trip.get("shape_id")
+        sid = same_as.get(trip.get("shape_id"))
         if sid not in shapes:  # fall back to straight segments between stations
             sid = "seq:" + ">".join(seq)
             shapes[sid] = [[float(stops[s]["stop_lon"]), float(stops[s]["stop_lat"])] for s in seq]

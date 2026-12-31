@@ -43,6 +43,21 @@ class Parsing(unittest.TestCase):
         self.assertEqual(net["shapes"][trips["t1"]["shape"]][0], [-77.04, 38.9])
         self.assertEqual(names["p1"], "A")
 
+    def test_repeated_shapes_are_sent_once(self):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("routes.txt", "route_id,route_long_name,route_color\nRED,Red,BF0D3E\n")
+            z.writestr("stops.txt", "stop_id,stop_name,stop_lat,stop_lon,parent_station\ns1,A,38.9,-77.04,\n")
+            z.writestr("shapes.txt", "shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence\n"
+                       "a,38.9,-77.04,1\na,38.9,-77.02,2\nb,38.9,-77.02,2\nb,38.9,-77.04,1\n"
+                       "c,38.9,-77.02,1\nc,38.9,-77.04,2\n")
+            z.writestr("trips.txt", "route_id,trip_id,shape_id\nRED,t1,a\nRED,t2,b\nRED,t3,c\n")
+            z.writestr("stop_times.txt", "trip_id,stop_id,stop_sequence\nt1,s1,1\n")
+        net, trips, _ = server.parse_static(buf.getvalue())
+        self.assertEqual([trips[t]["shape"] for t in ("t1", "t2", "t3")], ["a", "a", "c"])
+        self.assertEqual(net["lines"][0]["shapes"], ["a", "c"])
+        self.assertEqual(net["shapes"]["a"], [[-77.04, 38.9], [-77.02, 38.9]])
+
     def test_demo(self):
         self.assertEqual(len(server.demo_trains(1000.0)), 6)
 
