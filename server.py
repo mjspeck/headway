@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Headway: live 3D DC Metrorail map. Standard library only."""
-import csv, io, json, math, os, struct, sys, threading, time, urllib.request, zipfile
+import csv, io, json, math, os, signal, struct, sys, threading, time, urllib.request, zipfile
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -286,6 +286,7 @@ def make_handler(feed):
 
 if __name__ == "__main__":
     key = load_key()
-    port = int(os.environ.get("PORT", 8000))
+    host, port = os.environ.get("HOST", "127.0.0.1"), int(os.environ.get("PORT", 8000))
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit())  # containers ignore it by default
     print(f"Headway on http://localhost:{port} ({'live' if key else 'DEMO: no WMATA_API_KEY'})")
-    ThreadingHTTPServer(("127.0.0.1", port), make_handler(Feed(key))).serve_forever()
+    ThreadingHTTPServer((host, port), make_handler(Feed(key))).serve_forever()
