@@ -2,12 +2,14 @@ const POLL_MS = 10000;
 const TRAIN_LENGTH = 110, TRAIN_WIDTH = 26; // metres
 const $ = id => document.getElementById(id);
 const START_PITCH = 55;
+const trains = new Map();
+let net, paths = {}, followed = null;
 const map = new maplibregl.Map({
   container: 'map', style: 'https://tiles.openfreemap.org/styles/positron',
   center: [-77.03, 38.897], zoom: 13.6, pitch: START_PITCH, bearing: -15, maxPitch: 70,
+  // Keeps the followed train centred while the user turns, tilts or zooms.
+  transformCameraUpdate: () => followed ? { center: followedCentre() } : {},
 });
-const trains = new Map();
-let net, paths = {}, followed = null;
 
 // Flat-earth metres are accurate enough at city scale.
 const KX = 111320 * Math.cos(38.9 * Math.PI / 180), KY = 110540;
@@ -109,6 +111,23 @@ function carShape({ p, angle }, length, width) {
     ll([p[0] + u * length / 2 * c - v * width / 2 * s, p[1] + u * length / 2 * s + v * width / 2 * c]));
 }
 
+function followedCentre() {
+  return maplibregl.LngLat.convert(ll(place(trains.get(followed), performance.now()).p));
+}
+
+// setCenter() cancels any gesture, including one MapLibre has not recognised yet,
+// so frame() must not call it between a press or scroll and the gesture's end.
+const pointers = new Set();
+let lastWheel = -Infinity;
+const gesturing = () => pointers.size > 0 || performance.now() - lastWheel < 100 || map.isMoving();
+
+function watchGestures() {
+  const el = map.getCanvasContainer();
+  el.addEventListener('pointerdown', e => pointers.add(e.pointerId));
+  for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, e => pointers.delete(e.pointerId));
+  el.addEventListener('wheel', () => { lastWheel = performance.now(); }, { passive: true });
+}
+
 function frame() {
   const now = performance.now();
   const scale = Math.max(1, 2 ** (14.5 - map.getZoom())); // stay visible zoomed out
@@ -117,7 +136,7 @@ function frame() {
     geometry: { type: 'Polygon', coordinates: [carShape(place(t, now), TRAIN_LENGTH * scale, TRAIN_WIDTH * scale)] },
   }));
   map.getSource('trains').setData({ type: 'FeatureCollection', features });
-  if (followed && !map.isEasing()) map.setCenter(ll(place(trains.get(followed), now).p));
+  if (followed && !gesturing()) map.setCenter(followedCentre());
   requestAnimationFrame(frame);
 }
 
@@ -183,6 +202,7 @@ map.on('load', async () => {
   map.on('click', 'trains', e => { followed = e.features[0].properties.id; showCard(); });
   map.on('mouseenter', 'trains', () => map.getCanvas().style.cursor = 'pointer');
   map.on('mouseleave', 'trains', () => map.getCanvas().style.cursor = '');
+  watchGestures();
   await poll();
   frame();
 });
