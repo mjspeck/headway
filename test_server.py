@@ -1,4 +1,5 @@
-import io, struct, unittest, zipfile
+import contextlib, io, struct, unittest, zipfile
+from unittest import mock
 import server
 
 
@@ -44,6 +45,46 @@ class Parsing(unittest.TestCase):
 
     def test_demo(self):
         self.assertEqual(len(server.demo_trains(1000.0)), 6)
+
+
+class Caching(unittest.TestCase):
+    def setUp(self):
+        self.now, self.calls, self.result = 1000.0, 0, "first"
+        clock = mock.patch.object(server.time, "time", lambda: self.now)
+        clock.start()
+        self.addCleanup(clock.stop)
+        self.cache = server.Cached(self.load, 10)
+
+    def load(self):
+        self.calls += 1
+        if isinstance(self.result, Exception):
+            raise self.result
+        return self.result
+
+    def get(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            return self.cache.get()
+
+    def test_keeps_last_value_through_a_failure(self):
+        self.assertEqual(self.get(), "first")
+        self.now, self.result = 1011, OSError("down")
+        self.assertEqual([self.get(), self.get()], ["first", "first"])
+        self.assertEqual(self.calls, 2)  # the second request did not call again
+        self.now, self.result = 1022, "second"
+        self.assertEqual(self.get(), "second")
+
+    def test_reports_the_error_when_it_never_loaded(self):
+        self.result = OSError("down")
+        for _ in range(2):
+            with self.assertRaisesRegex(RuntimeError, "down"):
+                self.get()
+        self.assertEqual(self.calls, 1)
+
+    def test_serves_old_value_during_a_refresh(self):
+        self.get()
+        self.now = 1011
+        with self.cache.lock:  # another request is refreshing
+            self.assertEqual(self.get(), "first")
 
 
 if __name__ == "__main__":

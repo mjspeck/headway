@@ -6,7 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 BASE = "https://api.wmata.com/gtfs/"
-STATIC_TTL, LIVE_TTL = 86400, 10
+STATIC_TTL, LIVE_TTL, RETRY = 86400, 10, 60
 
 
 def load_key():
@@ -198,41 +198,61 @@ def demo_trains(now):
     return trains
 
 
+class Cached:
+    """load()'s last good value, refreshed every ttl seconds and kept when a refresh fails."""
+    def __init__(self, load, ttl):
+        self.load, self.ttl, self.lock = load, ttl, threading.Lock()
+        self.value, self.error, self.next_load = None, "", 0
+
+    def get(self):
+        # While one request refreshes, the others get the old value instead of waiting.
+        if not self.lock.acquire(blocking=self.value is None):
+            return self.value
+        try:
+            if time.time() >= self.next_load:
+                try:
+                    self.value = self.load()
+                    self.next_load = time.time() + self.ttl
+                except Exception as e:
+                    print("feed error:", e, file=sys.stderr)
+                    self.error = str(e)
+                    self.next_load = time.time() + min(self.ttl, RETRY)
+            if self.value is None:
+                raise RuntimeError(self.error)
+            return self.value
+        finally:
+            self.lock.release()
+
+
 class Feed:
     def __init__(self, key):
-        self.key, self.lock = key, threading.Lock()
-        self.static, self.static_at = None, 0
-        self.live, self.live_at = None, 0
+        self.key = key
+        self.schedule = Cached(self.load_schedule, STATIC_TTL)
+        self.live = Cached(self.load_live, LIVE_TTL)
 
-    def schedule(self):
-        with self.lock:
-            if self.static and time.time() - self.static_at < STATIC_TTL:
-                return self.static
-            self.static = parse_static(fetch("rail-gtfs-static.zip", self.key))
-            self.static_at = time.time()
-            return self.static
+    def load_schedule(self):
+        return parse_static(fetch("rail-gtfs-static.zip", self.key))
+
+    def load_live(self):
+        _, trips, names = self.schedule.get()
+        stamp, trains = parse_vehicles(fetch("rail-gtfsrt-vehiclepositions.pb", self.key))
+        for t in trains:
+            info = trips.get(t["trip"], {})
+            t["route"] = t["route"] or info.get("route", "")
+            t["shape"] = info.get("shape")
+            t["headsign"] = info.get("headsign", "")
+            t["next"] = names.get(t.pop("stop"), "")
+        return {"time": stamp, "trains": trains}
 
     def network(self):
         if not self.key:
             return {"demo": True, **demo_network()}
-        return {"demo": False, **self.schedule()[0]}
+        return {"demo": False, **self.schedule.get()[0]}
 
     def trains(self):
         if not self.key:
             return {"time": int(time.time()), "trains": demo_trains(time.time())}
-        _, trips, names = self.schedule()
-        with self.lock:
-            if self.live and time.time() - self.live_at < LIVE_TTL:
-                return self.live
-            stamp, trains = parse_vehicles(fetch("rail-gtfsrt-vehiclepositions.pb", self.key))
-            for t in trains:
-                info = trips.get(t["trip"], {})
-                t["route"] = t["route"] or info.get("route", "")
-                t["shape"] = info.get("shape")
-                t["headsign"] = info.get("headsign", "")
-                t["next"] = names.get(t.pop("stop"), "")
-            self.live, self.live_at = {"time": stamp, "trains": trains}, time.time()
-            return self.live
+        return self.live.get()
 
 
 def make_handler(feed):
@@ -247,7 +267,6 @@ def make_handler(feed):
             try:
                 status, body = 200, route()
             except Exception as e:  # report upstream failures to the page
-                print("feed error:", e, file=sys.stderr)
                 status, body = 502, {"error": str(e)}
             data = json.dumps(body).encode()
             self.send_response(status)
