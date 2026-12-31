@@ -1,6 +1,6 @@
 # Headway
 
-A live 3D map of DC Metrorail. Needs Python 3.8+ and no packages.
+A live 3D map of DC Metrorail. Needs Python 3.11+ and no packages.
 
 Headway is unofficial. It is not affiliated with, sponsored by, or endorsed by the Washington Metropolitan Area Transit Authority (WMATA). WMATA provides the transit data, which may be late, incomplete, or wrong.
 
