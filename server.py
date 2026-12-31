@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Headway: live 3D DC Metrorail map. Standard library only."""
-import csv, io, json, math, os, struct, sys, threading, time, urllib.request, zipfile
+import csv, io, json, math, os, signal, struct, sys, threading, time, urllib.request, zipfile
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 BASE = "https://api.wmata.com/gtfs/"
-STATIC_TTL, LIVE_TTL = 86400, 10
+STATIC_TTL, LIVE_TTL, RETRY = 86400, 10, 60
 
 
 def load_key():
@@ -96,10 +96,9 @@ def parse_vehicles(data):
 
 # --- Static schedule ---
 def table(zf, name):
-    if name not in zf.namelist():
-        return []
-    with zf.open(name) as f:
-        return list(csv.DictReader(io.TextIOWrapper(f, "utf-8-sig")))
+    if name in zf.namelist():
+        with zf.open(name) as f:
+            yield from csv.DictReader(io.TextIOWrapper(f, "utf-8-sig"))
 
 
 def parse_static(data):
@@ -112,7 +111,12 @@ def parse_static(data):
     for p in table(zf, "shapes.txt"):
         points.setdefault(p["shape_id"], []).append(
             (int(p["shape_pt_sequence"]), float(p["shape_pt_lon"]), float(p["shape_pt_lat"])))
-    shapes = {k: [[x, y] for _, x, y in sorted(v)] for k, v in points.items()}
+    shapes, same_as, first = {}, {}, {}
+    for k, v in points.items():  # WMATA repeats each track under many ids: keep one copy
+        track = tuple((x, y) for _, x, y in sorted(v))
+        same_as[k] = first.setdefault(track, k)
+        if same_as[k] == k:
+            shapes[k] = [list(p) for p in track]
 
     sequences = {}
     for st in table(zf, "stop_times.txt"):
@@ -129,7 +133,7 @@ def parse_static(data):
         if rid not in routes:
             continue
         seq = [s for _, s in sorted(sequences.get(trip_id, [])) if s in stops]
-        sid = trip.get("shape_id")
+        sid = same_as.get(trip.get("shape_id"))
         if sid not in shapes:  # fall back to straight segments between stations
             sid = "seq:" + ">".join(seq)
             shapes[sid] = [[float(stops[s]["stop_lon"]), float(stops[s]["stop_lat"])] for s in seq]
@@ -198,41 +202,61 @@ def demo_trains(now):
     return trains
 
 
+class Cached:
+    """load()'s last good value, refreshed every ttl seconds and kept when a refresh fails."""
+    def __init__(self, load, ttl):
+        self.load, self.ttl, self.lock = load, ttl, threading.Lock()
+        self.value, self.error, self.next_load = None, "", 0
+
+    def get(self):
+        # While one request refreshes, the others get the old value instead of waiting.
+        if not self.lock.acquire(blocking=self.value is None):
+            return self.value
+        try:
+            if time.time() >= self.next_load:
+                try:
+                    self.value = self.load()
+                    self.next_load = time.time() + self.ttl
+                except Exception as e:
+                    print("feed error:", e, file=sys.stderr)
+                    self.error = str(e)
+                    self.next_load = time.time() + min(self.ttl, RETRY)
+            if self.value is None:
+                raise RuntimeError(self.error)
+            return self.value
+        finally:
+            self.lock.release()
+
+
 class Feed:
     def __init__(self, key):
-        self.key, self.lock = key, threading.Lock()
-        self.static, self.static_at = None, 0
-        self.live, self.live_at = None, 0
+        self.key = key
+        self.schedule = Cached(self.load_schedule, STATIC_TTL)
+        self.live = Cached(self.load_live, LIVE_TTL)
 
-    def schedule(self):
-        with self.lock:
-            if self.static and time.time() - self.static_at < STATIC_TTL:
-                return self.static
-            self.static = parse_static(fetch("rail-gtfs-static.zip", self.key))
-            self.static_at = time.time()
-            return self.static
+    def load_schedule(self):
+        return parse_static(fetch("rail-gtfs-static.zip", self.key))
+
+    def load_live(self):
+        _, trips, names = self.schedule.get()
+        stamp, trains = parse_vehicles(fetch("rail-gtfsrt-vehiclepositions.pb", self.key))
+        for t in trains:
+            info = trips.get(t["trip"], {})
+            t["route"] = t["route"] or info.get("route", "")
+            t["shape"] = info.get("shape")
+            t["headsign"] = info.get("headsign", "")
+            t["next"] = names.get(t.pop("stop"), "")
+        return {"time": stamp, "trains": trains}
 
     def network(self):
         if not self.key:
             return {"demo": True, **demo_network()}
-        return {"demo": False, **self.schedule()[0]}
+        return {"demo": False, **self.schedule.get()[0]}
 
     def trains(self):
         if not self.key:
             return {"time": int(time.time()), "trains": demo_trains(time.time())}
-        _, trips, names = self.schedule()
-        with self.lock:
-            if self.live and time.time() - self.live_at < LIVE_TTL:
-                return self.live
-            stamp, trains = parse_vehicles(fetch("rail-gtfsrt-vehiclepositions.pb", self.key))
-            for t in trains:
-                info = trips.get(t["trip"], {})
-                t["route"] = t["route"] or info.get("route", "")
-                t["shape"] = info.get("shape")
-                t["headsign"] = info.get("headsign", "")
-                t["next"] = names.get(t.pop("stop"), "")
-            self.live, self.live_at = {"time": stamp, "trains": trains}, time.time()
-            return self.live
+        return self.live.get()
 
 
 def make_handler(feed):
@@ -247,7 +271,6 @@ def make_handler(feed):
             try:
                 status, body = 200, route()
             except Exception as e:  # report upstream failures to the page
-                print("feed error:", e, file=sys.stderr)
                 status, body = 502, {"error": str(e)}
             data = json.dumps(body).encode()
             self.send_response(status)
@@ -263,6 +286,7 @@ def make_handler(feed):
 
 if __name__ == "__main__":
     key = load_key()
-    port = int(os.environ.get("PORT", 8000))
+    host, port = os.environ.get("HOST", "127.0.0.1"), int(os.environ.get("PORT", 8000))
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit())  # containers ignore it by default
     print(f"Headway on http://localhost:{port} ({'live' if key else 'DEMO: no WMATA_API_KEY'})")
-    ThreadingHTTPServer(("127.0.0.1", port), make_handler(Feed(key))).serve_forever()
+    ThreadingHTTPServer((host, port), make_handler(Feed(key))).serve_forever()

@@ -1,0 +1,4 @@
+# Allow only what the image needs, so .env can never be sent to a build.
+*
+!server.py
+!static
