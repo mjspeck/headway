@@ -10,6 +10,7 @@
   body{font:14px/1.45 system-ui,sans-serif}
   .panel{position:absolute;left:12px;background:#101820ee;color:#fff;border-radius:10px;padding:10px 14px;max-width:300px}
   #head{top:12px;z-index:1}
+  #head small{display:block;margin-top:6px}
   #card{bottom:28px;display:none}
   #hints{top:12px;left:auto;right:12px}
   #hints summary{cursor:pointer;font-weight:bold}
@@ -18,13 +19,14 @@
   #hints p{margin:6px 0 0}
   #hints .touch{display:none}
   @media (hover:none){#hints .touch{display:grid}#hints .mouse{display:none}}
-  @media (max-width:640px){#hints{top:112px;left:12px;right:auto}}
+  @media (max-width:640px){#hints{top:154px;left:12px;right:auto}}
   button{margin-top:8px;cursor:pointer}
 </style>
 </head>
 <body>
 <div id="map"></div>
-<div class="panel" id="head"><b>Headway</b><div id="status">Loading…</div><button id="reset" title="Point north up and restore the starting tilt">Reset angle</button></div>
+<div class="panel" id="head"><b>Headway</b><div id="status">Loading…</div><button id="reset" title="Point north up and restore the starting tilt">Reset angle</button>
+  <small>Unofficial: not affiliated with WMATA.<br>WMATA's data may be late or wrong.</small></div>
 <details class="panel" id="hints" open>
   <summary>Hints</summary>
   <dl class="mouse">
